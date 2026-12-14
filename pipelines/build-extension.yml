@@ -22,7 +22,7 @@ jobs:
     steps:
 
     # Install dependencies  
-    - script: npm install --legacy-peer-deps
+    - script: npm ci --legacy-peer-deps
       displayName: Install Dependencies
 
     # Linting TS(X) 

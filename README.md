@@ -20,13 +20,13 @@ on how to sucessfully mock and spy on the Azure DevOps SDK/API features your pro
 
 ## Try it out
 
-0. Install Docker and VSCode for dev container environment [alternatively install node.js 14]
+0. Install Docker and VSCode for the dev container environment, or install Node.js 20.19+ or 22.13+ (prefer a current LTS release).
 1. Clone this repo
 2. Open the folder in the dev container
 3. Install modules
 
     ```bash
-    npm install
+    npm ci --legacy-peer-deps
     ```
 
 4. Run unit tests
@@ -44,6 +44,24 @@ on how to sucessfully mock and spy on the Azure DevOps SDK/API features your pro
    ![Coverage Report](docs/images/coverage-report.png)
 
 Alternatively you can check out the steps in the provided pipeline [build template](pipelines/build-extension.yml).
+
+### Dependency maintenance
+
+The install command uses the same legacy peer resolution as CI because the existing
+Application Insights React plugin declares React 19 support while this example uses React 17.
+
+Jest 30 and its jsdom environment remove the deprecated `abab` and `domexception` packages.
+The updated `tfx-cli` uses UUID 13 instead of UUID 3. The unused TSLint compatibility plugin
+has been removed, and ESLint uses `eslint.config.js`.
+
+The `glob` and `minimatch` overrides select security-patched releases where upstream tools
+still request vulnerable major versions. Keep these overrides until those tools update their
+dependency ranges; recheck linting, tests, coverage, builds, and VSIX packaging when changing them.
+Run `npm audit` to check both application and development dependencies.
+
+Some non-security deprecation warnings remain upstream: ESLint 9 is retained because
+`eslint-plugin-import` does not yet declare ESLint 10 support, and Jest's jsdom environment
+still depends on `whatwg-encoding`.
 
 ## Explaining the advanced example
 
