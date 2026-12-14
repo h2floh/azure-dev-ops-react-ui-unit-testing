@@ -44,6 +44,8 @@ on how to sucessfully mock and spy on the Azure DevOps SDK/API features your pro
    ![Coverage Report](docs/images/coverage-report.png)
 
 Alternatively you can check out the steps in the provided pipeline [build template](pipelines/build-extension.yml).
+The template installs the .NET 11 SDK in the Node.js build container before publishing
+coverage with `PublishCodeCoverageResults@2`, which generates the HTML coverage report.
 
 ### Dependency maintenance
 
