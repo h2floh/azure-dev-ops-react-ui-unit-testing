@@ -41,6 +41,31 @@ jobs:
               echo "export NODE_NO_WARNINGS=1"
               export NODE_NO_WARNINGS=1
               echo "npx tfx extension publish --token ${{ parameters.publish_pat }} --share-with ${{ parameters.share_with_orgs }} --vsix $(Pipeline.Workspace)/VSIX/${{ parameters.package_name }}.vsix"
-              npx tfx extension publish --token ${{ parameters.publish_pat }} --share-with ${{ parameters.share_with_orgs }} --vsix $(Pipeline.Workspace)/VSIX/${{ parameters.package_name }}.vsix
+              npx tfx extension publish --token ${{ parameters.publish_pat }} --share-with ${{ parameters.share_with_orgs }} --vsix $(Pipeline.Workspace)/VSIX/${{ parameters.package_name }}.vsix --no-wait-validation
             displayName: Publish to Marketplace
             failOnStderr: true
+          # tfx has no timeout option, so poll validation with our own limit.
+          # Default 10 minutes; override with the pipeline variable VALIDATION_TIMEOUT_MINUTES.
+          - script: |
+              export NODE_NO_WARNINGS=1
+              TIMEOUT_MIN="${VALIDATION_TIMEOUT_MINUTES:-10}"
+              case "$TIMEOUT_MIN" in ''|*[!0-9]*) TIMEOUT_MIN=10;; esac
+              TIMEOUT_SEC=$(( 10#$TIMEOUT_MIN * 60 ))
+              DEADLINE=$(( $(date +%s) + TIMEOUT_SEC ))
+              while true; do
+                REMAINING=$(( DEADLINE - $(date +%s) ))
+                if [ "$REMAINING" -le 0 ]; then
+                  echo "Validation did not finish in ${TIMEOUT_MIN} minutes"
+                  exit 1
+                fi
+                OUT=$(timeout "$REMAINING" npx tfx extension isvalid --json --token ${{ parameters.publish_pat }} --vsix $(Pipeline.Workspace)/VSIX/${{ parameters.package_name }}.vsix 2>/dev/null) || OUT=""
+                STATUS=$(printf '%s' "$OUT" | grep -o '"status": *"[a-z]*"' | head -n1 | sed 's/.*: *"\(.*\)"/\1/')
+                case "$STATUS" in
+                  success) echo "Validation succeeded"; exit 0;;
+                  error) echo "Validation failed: $OUT"; exit 1;;
+                  *) echo "Validation pending (${REMAINING}s left), waiting 30s...";;
+                esac
+                sleep 30
+              done
+            displayName: Wait for extension validation
+            failOnStderr: false
