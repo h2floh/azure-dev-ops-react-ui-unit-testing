@@ -41,11 +41,15 @@ jobs:
         testResultsFiles: '**/test-results.xml'
 
     # Publish Code Coverage
-    - task: PublishCodeCoverageResults@1
+    - task: UseDotNet@2
+      displayName: Install .NET SDK for coverage reporting
+      inputs:
+        packageType: sdk
+        version: '11.0.x'
+
+    - task: PublishCodeCoverageResults@2
       inputs: 
-        codeCoverageTool: Cobertura
         summaryFileLocation: '$(System.DefaultWorkingDirectory)/**/*coverage.xml'
-        reportDirectory: '$(System.DefaultWorkingDirectory)/**/coverage'
 
     # Build extension  
     - script: npm run build
