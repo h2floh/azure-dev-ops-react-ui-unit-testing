@@ -41,6 +41,25 @@ jobs:
               echo "export NODE_NO_WARNINGS=1"
               export NODE_NO_WARNINGS=1
               echo "npx tfx extension publish --token ${{ parameters.publish_pat }} --share-with ${{ parameters.share_with_orgs }} --vsix $(Pipeline.Workspace)/VSIX/${{ parameters.package_name }}.vsix"
-              npx tfx extension publish --token ${{ parameters.publish_pat }} --share-with ${{ parameters.share_with_orgs }} --vsix $(Pipeline.Workspace)/VSIX/${{ parameters.package_name }}.vsix
+              npx tfx extension publish --token ${{ parameters.publish_pat }} --share-with ${{ parameters.share_with_orgs }} --vsix $(Pipeline.Workspace)/VSIX/${{ parameters.package_name }}.vsix --no-wait-validation
             displayName: Publish to Marketplace
             failOnStderr: true
+          # tfx has no timeout option, so poll validation with our own limit.
+          # Default 10 minutes; override with the pipeline variable VALIDATION_TIMEOUT_MINUTES.
+          - script: |
+              export NODE_NO_WARNINGS=1
+              TIMEOUT_MIN="${VALIDATION_TIMEOUT_MINUTES:-10}"
+              case "$TIMEOUT_MIN" in ''|*[!0-9]*) TIMEOUT_MIN=10;; esac
+              ATTEMPTS=$(( TIMEOUT_MIN * 2 ))
+              for i in $(seq 1 $ATTEMPTS); do
+                if npx tfx extension isvalid --token ${{ parameters.publish_pat }} --vsix $(Pipeline.Workspace)/VSIX/${{ parameters.package_name }}.vsix; then
+                  echo "Validation succeeded"
+                  exit 0
+                fi
+                echo "Validation not finished yet (attempt $i/$ATTEMPTS), waiting 30s..."
+                sleep 30
+              done
+              echo "Validation did not finish in time"
+              exit 1
+            displayName: Wait for extension validation
+            failOnStderr: false
