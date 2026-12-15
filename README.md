@@ -141,7 +141,7 @@ lock file:
 ```bash
 gh extension install github/gh-aw
 gh aw compile dependabot-merge
-node --test .github/scripts/dependabot-merge.test.cjs
+node --test .github/scripts/dependabot-merge.node.cjs
 ```
 
 Inspect the safe-output job's step summary for the actual merge/rebase/recreation
