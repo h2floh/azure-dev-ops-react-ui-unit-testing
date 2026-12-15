@@ -1,0 +1,136 @@
+const FILES = new Set(['package.json', 'package-lock.json', 'azure-devops-extension.json']);
+const BOTS = new Set(['dependabot[bot]', 'github-actions[bot]']);
+const CHECKS = [
+    'Build and Publish',
+    'Build and Publish (Build Azure DevOps Extension Build Extension for Visual Studio Marketplace)'
+];
+const RECREATE_MARKER = '<!-- dependabot-merge:recreate -->';
+
+module.exports = async function processPR({github, context, core}, request) {
+    const number = request.pull_number;
+    const sha = request.head_sha;
+    if (!Number.isSafeInteger(number) || number < 1 || !/^[a-f0-9]{40}$/.test(sha)) {
+        throw new Error('Invalid PR number or head SHA');
+    }
+    const repo = context.repo;
+    const args = {...repo, pull_number: number};
+    const result = async (message) => {
+        core.info(message);
+        await core.summary.addRaw(message).write();
+    };
+    const {data: repository} = await github.rest.repos.get(repo);
+    const base = repository.default_branch;
+    const getBase = async () => (await github.rest.repos.getBranch({...repo, branch: base})).data.commit.sha;
+    const getPR = async () => (await github.rest.pulls.get(args)).data;
+    const isEligible = (pr) => pr.state === 'open' && !pr.merged && !pr.draft &&
+        pr.user.login === 'dependabot[bot]' && pr.user.type === 'Bot' &&
+        pr.head.repo?.full_name === repository.full_name &&
+        pr.base.ref === base && pr.head.ref.startsWith('dependabot/') &&
+        pr.head.sha === sha && !pr.auto_merge;
+    const pr = await getPR();
+    if (!isEligible(pr)) return result(`#${number}: skipped; PR identity, state, or head changed.`);
+    const baseSha = await getBase();
+    const files = await github.paginate(github.rest.pulls.listFiles, {...args, per_page: 100});
+    if (!files.length || files.length !== pr.changed_files ||
+        files.some(file => !FILES.has(file.filename) || file.status !== 'modified')) {
+        return result(`#${number}: skipped; changes exceed the dependency-update file allowlist.`);
+    }
+    const commits = await github.paginate(github.rest.pulls.listCommits, {...args, per_page: 100});
+    if (!commits.length || commits.length !== pr.commits ||
+        commits.some(commit => !BOTS.has(commit.author?.login) ||
+            !(BOTS.has(commit.committer?.login) ||
+              (commit.committer?.login === 'web-flow' && commit.commit?.verification?.verified)))) {
+        return result(`#${number}: skipped; branch includes non-bot or unverified authorship.`);
+    }
+    const comments = await github.paginate(github.rest.issues.listComments, {
+        ...repo, issue_number: number, per_page: 100
+    });
+    const hasRecoveryRequest = async (command, marker) => {
+        const {data: actor} = await github.rest.users.getAuthenticated();
+        return comments.some(comment => comment.user?.id === actor.id &&
+            comment.body?.split(/\r?\n/)[0] === command && comment.body.includes(marker));
+    };
+    const unchanged = async () => isEligible(await getPR()) && await getBase() === baseSha;
+    const comment = async (body) => {
+        if (!await unchanged()) return result(`#${number}: deferred; head or base changed.`);
+        await github.rest.issues.createComment({...repo, issue_number: number, body});
+        return result(`#${number}: requested ${body.split('\n')[0]}; reassess on a later run.`);
+    };
+
+    // Compare ancestry, not only mergeable_state, which GitHub computes asynchronously.
+    const {data: comparison} = await github.rest.repos.compareCommitsWithBasehead({
+        ...repo, basehead: `${baseSha}...${sha}`
+    });
+    if (comparison.behind_by > 0 || pr.mergeable_state === 'dirty') {
+        const marker = `<!-- dependabot-merge:rebase:${sha}:${baseSha} -->`;
+        if (await hasRecoveryRequest('@dependabot rebase', marker)) {
+            return result(`#${number}: waiting for the already-requested Dependabot rebase.`);
+        }
+        return comment(`@dependabot rebase\n\n${marker}`);
+    }
+
+    const ciState = async () => {
+        const checks = await github.paginate(github.rest.checks.listForRef, {
+            ...repo, ref: sha, filter: 'latest', per_page: 100
+        });
+        const statuses = await github.paginate(github.rest.repos.listCommitStatusesForRef, {
+            ...repo, ref: sha, per_page: 100
+        });
+        // The API returns newest first; ignore only superseded statuses in the same context.
+        const latestStatuses = [...new Map(statuses.toReversed().map(status => [status.context, status])).values()];
+        if (checks.some(check => check.status !== 'completed') ||
+            latestStatuses.some(status => status.state === 'pending')) return 'pending';
+        if (checks.some(check => check.conclusion !== 'success') ||
+            latestStatuses.some(status => status.state !== 'success')) return 'failed';
+        return CHECKS.every(name => checks.some(check =>
+            check.name === name && check.app?.id === 9426)) ? 'green' : 'missing';
+    };
+    const ci = await ciState();
+    if (ci === 'pending') {
+        return result(`#${number}: waiting for current-head CI.`);
+    }
+    if (ci === 'failed') {
+        return result(`#${number}: blocked by unsuccessful current-head CI; no merge or automatic retry.`);
+    }
+    if (ci === 'missing') {
+        const {data: commit} = await github.rest.repos.getCommit({...repo, ref: sha});
+        const age = Date.now() - Date.parse(commit.commit.committer.date);
+        if (!Number.isFinite(age) || age < 30 * 60 * 1000) {
+            return result(`#${number}: waiting for expected Azure DevOps checks to appear.`);
+        }
+        if (await hasRecoveryRequest('@dependabot recreate', RECREATE_MARKER)) {
+            return result(`#${number}: missing CI after one recreation; manual investigation required.`);
+        }
+        return comment(`@dependabot recreate\n\n${RECREATE_MARKER}`);
+    }
+    const reviews = await github.paginate(github.rest.pulls.listReviews, {...args, per_page: 100});
+    const latestReviews = new Map();
+    for (const review of reviews) {
+        if (review.state !== 'COMMENTED' && review.state !== 'PENDING') {
+            latestReviews.set(review.user.login, review.state);
+        }
+    }
+    if ([...latestReviews.values()].includes('CHANGES_REQUESTED')) {
+        return result(`#${number}: blocked by an unresolved change-request review.`);
+    }
+    if (await ciState() !== 'green') return result(`#${number}: deferred; CI changed during review.`);
+    if (!await unchanged()) return result(`#${number}: deferred; head or base changed.`);
+    const current = await getPR();
+    if (!isEligible(current) || !current.mergeable ||
+        !['clean', 'unstable'].includes(current.mergeable_state)) {
+        return result(`#${number}: blocked by branch protection or unresolved mergeability.`);
+    }
+    if (!repository.allow_merge_commit) throw new Error('Merge commits are disabled; review the merge policy');
+    // The merge API pins only the head. Strict server-side checks close the base-update race.
+    const {data: protection} = await github.rest.repos.getBranchProtection({...repo, branch: base});
+    const required = protection.required_status_checks;
+    if (required?.strict !== true || protection.enforce_admins?.enabled !== true ||
+        !CHECKS.every(name => required.checks?.some(check => check.context === name && check.app_id === 9426))) {
+        throw new Error('Merging requires strict up-to-date branch protection, enforced for admins, with both Azure Pipelines checks pinned to app 9426');
+    }
+    const {data: merged} = await github.rest.pulls.merge({...args, sha, merge_method: 'merge'});
+    if (!merged.merged) throw new Error(`Merge did not complete: ${merged.message}`);
+    const verified = await getPR();
+    if (!verified.merged) throw new Error('Merge response could not be verified');
+    return result(`#${number}: merged inspected head ${sha}; merge commit ${verified.merge_commit_sha}.`);
+};
