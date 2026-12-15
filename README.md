@@ -81,3 +81,71 @@ to build test and deploy extensions to a Staging and Production stage.
 - We [provide](dummyrestapi) a dummy Rest API for the ValidationLink Table extension
 which showcases the authentication setting to consume the AppToken
 
+## Sequential Dependabot merges
+
+The [Dependabot agentic workflow](.github/workflows/dependabot-merge.md) reviews
+updates and processes **one PR per run**, with workflow-wide concurrency to
+prevent overlapping merges. It starts on Dependabot PR creation/updates and
+pushes to `main`, and retries every 15 minutes while Dependabot PRs are open.
+It can also be started manually in Actions. Later runs reassess the queue;
+they do not spend runner time polling CI.
+
+The agent has read-only GitHub access and no shell or PR checkout. A separate,
+deterministic safe-output job checks eligibility again, including the inspected
+head SHA, current `main` ancestry, bot-only commits, file scope, review objections,
+and branch protection. It requires both Azure Pipelines "Build and Publish"
+checks from the Azure Pipelines app (ID 9426), with **all** current-head checks
+and actual commit statuses successful. Empty legacy status lists do not override
+passing checks; empty check lists are never considered green.
+
+Behind/conflicting branches receive `@dependabot rebase`, deduplicated per
+head/base pair. If expected CI is still missing after 30 minutes on a head,
+`@dependabot recreate` is requested at most once per PR. Pending or failed CI is
+never bypassed. Human-modified branches, changes outside `package.json`,
+`package-lock.json`, and `azure-devops-extension.json`, and unresolved protection
+requirements need manual attention. The agent reviews compatibility and prefers
+the newest bump per dependency; it does not blindly merge major upgrades.
+
+### Setup and maintenance
+
+Before publishing the workflow to `main`, configure these **Actions secrets**:
+
+- `COPILOT_GITHUB_TOKEN`: a fine-grained PAT with the **Copilot Requests** account
+  permission for Copilot inference. This is a personal repository, so
+  organization-billed `copilot-requests: write` is not used.
+- `DEPENDABOT_MERGE_TOKEN`: a separate fine-grained PAT belonging to a repository
+  writer, restricted to this repository, with **Contents** and **Pull requests**
+  read/write and **Checks** and **Commit statuses** read permissions. Do not use
+  a branch-protection bypass identity. The token is used only in the trusted
+  safe-output job to read state, post Dependabot commands, and merge the
+  SHA-pinned PR. A user token is needed so those actions can trigger Dependabot
+  and subsequent workflows; `GITHUB_TOKEN` suppresses most follow-up events.
+
+The workflow uses `pull_request_target` so Dependabot events can use these Actions
+secrets and the trusted base-branch instructions. It only accepts same-repository
+Dependabot PR events targeting `main`; the privileged job checks out the
+workflow's trusted SHA, never the PR head, and never executes dependency code.
+The compiler pins actions and runtime images, and threat detection runs before
+the safe-output job. These safeguards are important: do not replace the trusted
+checkout with a PR-head checkout or expose the merge token to the agent.
+
+Commit the Markdown source, generated `.lock.yml`, and `.github/scripts` together.
+Nothing runs until the files are published to `main` and authentication is
+configured. Disable **Merge Dependabot updates sequentially** in Actions to pause
+the automation. Inactive scheduled workflows in public repositories may also
+need re-enabling after GitHub disables them for repository inactivity.
+
+After editing the workflow, install the compiler if needed and regenerate its
+lock file:
+
+```bash
+gh extension install github/gh-aw
+gh aw compile dependabot-merge
+node --test .github/scripts/dependabot-merge.test.cjs
+```
+
+Inspect the safe-output job's step summary for the actual merge/rebase/recreation
+result. Missing permissions, API errors, protection failures, or missing CI after
+the bounded recovery are not treated as successful merges. No branch protection,
+workflow code, PR descriptions, or review approvals are modified by this workflow.
+
