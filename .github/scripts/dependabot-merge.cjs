@@ -45,6 +45,11 @@ module.exports = async function processPR({github, context, core}, request) {
     const comments = await github.paginate(github.rest.issues.listComments, {
         ...repo, issue_number: number, per_page: 100
     });
+    const hasRecoveryRequest = async (command, marker) => {
+        const {data: actor} = await github.rest.users.getAuthenticated();
+        return comments.some(comment => comment.user?.id === actor.id &&
+            comment.body?.split(/\r?\n/)[0] === command && comment.body.includes(marker));
+    };
     const unchanged = async () => isEligible(await getPR()) && await getBase() === baseSha;
     const comment = async (body) => {
         if (!await unchanged()) return result(`#${number}: deferred; head or base changed.`);
@@ -58,7 +63,7 @@ module.exports = async function processPR({github, context, core}, request) {
     });
     if (comparison.behind_by > 0 || pr.mergeable_state === 'dirty') {
         const marker = `<!-- dependabot-merge:rebase:${sha}:${baseSha} -->`;
-        if (comments.some(comment => comment.body?.includes(marker))) {
+        if (await hasRecoveryRequest('@dependabot rebase', marker)) {
             return result(`#${number}: waiting for the already-requested Dependabot rebase.`);
         }
         return comment(`@dependabot rebase\n\n${marker}`);
@@ -93,7 +98,7 @@ module.exports = async function processPR({github, context, core}, request) {
         if (!Number.isFinite(age) || age < 30 * 60 * 1000) {
             return result(`#${number}: waiting for expected Azure DevOps checks to appear.`);
         }
-        if (comments.some(comment => comment.body?.includes(RECREATE_MARKER))) {
+        if (await hasRecoveryRequest('@dependabot recreate', RECREATE_MARKER)) {
             return result(`#${number}: missing CI after one recreation; manual investigation required.`);
         }
         return comment(`@dependabot recreate\n\n${RECREATE_MARKER}`);
@@ -116,6 +121,13 @@ module.exports = async function processPR({github, context, core}, request) {
         return result(`#${number}: blocked by branch protection or unresolved mergeability.`);
     }
     if (!repository.allow_merge_commit) throw new Error('Merge commits are disabled; review the merge policy');
+    // The merge API pins only the head. Strict server-side checks close the base-update race.
+    const {data: protection} = await github.rest.repos.getBranchProtection({...repo, branch: base});
+    const required = protection.required_status_checks;
+    if (required?.strict !== true || protection.enforce_admins?.enabled !== true ||
+        !CHECKS.every(name => required.checks?.some(check => check.context === name && check.app_id === 9426))) {
+        throw new Error('Merging requires strict up-to-date branch protection, enforced for admins, with both Azure Pipelines checks pinned to app 9426');
+    }
     const {data: merged} = await github.rest.pulls.merge({...args, sha, merge_method: 'merge'});
     if (!merged.merged) throw new Error(`Merge did not complete: ${merged.message}`);
     const verified = await getPR();

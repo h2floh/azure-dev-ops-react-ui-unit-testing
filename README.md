@@ -85,8 +85,9 @@ which showcases the authentication setting to consume the AppToken
 
 The [Dependabot agentic workflow](.github/workflows/dependabot-merge.md) reviews
 updates and processes **one PR per run**, with workflow-wide concurrency to
-prevent overlapping merges. It starts on Dependabot PR creation/updates and
-pushes to `main`, and retries every 15 minutes while Dependabot PRs are open.
+prevent overlapping merges. It starts after successful completion of
+"Auto Increase Extension Version Number" and on pushes to `main`, and retries
+every 15 minutes while Dependabot PRs are open (including newly created PRs).
 It can also be started manually in Actions. Later runs reassess the queue;
 they do not spend runner time polling CI.
 
@@ -99,7 +100,9 @@ and actual commit statuses successful. Empty legacy status lists do not override
 passing checks; empty check lists are never considered green.
 
 Behind/conflicting branches receive `@dependabot rebase`, deduplicated per
-head/base pair. If expected CI is still missing after 30 minutes on a head,
+head/base pair. Recovery markers are recognized only in comments from the merge
+token's authenticated user that start with the corresponding Dependabot command.
+If expected CI is still missing after 30 minutes on a head,
 `@dependabot recreate` is requested at most once per PR. Pending or failed CI is
 never bypassed. Human-modified branches, changes outside `package.json`,
 `package-lock.json`, and `azure-devops-extension.json`, and unresolved protection
@@ -115,19 +118,32 @@ Before publishing the workflow to `main`, configure these **Actions secrets**:
   organization-billed `copilot-requests: write` is not used.
 - `DEPENDABOT_MERGE_TOKEN`: a separate fine-grained PAT belonging to a repository
   writer, restricted to this repository, with **Contents** and **Pull requests**
-  read/write and **Checks** and **Commit statuses** read permissions. Do not use
+  read/write and **Checks**, **Commit statuses**, and **Administration** read
+  permissions (the latter verifies branch protection). Do not use
   a branch-protection bypass identity. The token is used only in the trusted
   safe-output job to read state, post Dependabot commands, and merge the
   SHA-pinned PR. A user token is needed so those actions can trigger Dependabot
   and subsequent workflows; `GITHUB_TOKEN` suppresses most follow-up events.
 
-The workflow uses `pull_request_target` so Dependabot events can use these Actions
-secrets and the trusted base-branch instructions. It only accepts same-repository
-Dependabot PR events targeting `main`; the privileged job checks out the
-workflow's trusted SHA, never the PR head, and never executes dependency code.
-The compiler pins actions and runtime images, and threat detection runs before
-the safe-output job. These safeguards are important: do not replace the trusted
-checkout with a PR-head checkout or expose the merge token to the agent.
+Before automatic merges, configure classic branch protection on `main` to
+**require branches to be up to date before merging**, require both Azure
+Pipelines checks listed above with Azure Pipelines as their expected source
+(app ID 9426), and enable **Do not allow bypassing the above settings**
+(`enforce_admins`). The handler refuses to merge when it cannot read or verify
+these settings; it does not change them. This server-side enforcement prevents
+another writer advancing `main` between the client's last read and its merge.
+Ruleset-only protection is not currently supported by this verification.
+
+Dependabot-initiated PR events cannot access Actions secrets even with
+`pull_request_target`, so processing uses trusted `workflow_run`, push, schedule,
+and manual entrypoints instead. The workflow never downloads upstream workflow
+artifacts or executes upstream/PR code. The privileged job checks out the
+workflow's trusted default-branch SHA, never the PR head.
+The compiler pins actions and runtime images. Before reading agent output, the
+safe-output script requires `GH_AW_DETECTION_CONCLUSION` to equal `success`;
+a successful detection job alone is insufficient because it can contain a
+warning or missing evidence. Do not replace the trusted checkout with a PR-head
+checkout or expose the merge token to the agent.
 
 Commit the Markdown source, generated `.lock.yml`, and `.github/scripts` together.
 Nothing runs until the files are published to `main` and authentication is

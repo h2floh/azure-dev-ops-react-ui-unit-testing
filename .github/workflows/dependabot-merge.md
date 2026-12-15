@@ -3,20 +3,21 @@ name: Merge Dependabot updates sequentially
 description: Review and merge one verified Dependabot update, then reassess the remaining queue.
 intent: Keep dependencies current without merging unverified updates or racing dependency branches against each other.
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review]
-    branches: [main]
+  workflow_run:
+    workflows: ["Auto Increase Extension Version Number"]
+    types: [completed]
+    branches: ["dependabot/**"]
   push:
     branches: [main]
   schedule:
     - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
-  bots: ["dependabot[bot]"]
+  bots: ["dependabot[bot]", "github-actions[bot]"]
   skip-if-no-match: "is:pr is:open author:app/dependabot"
 if: >-
   github.ref == 'refs/heads/main' &&
-  (github.event_name != 'pull_request_target' ||
-   github.event.pull_request.user.login == 'dependabot[bot]')
+  (github.event_name != 'workflow_run' ||
+   github.event.workflow_run.conclusion == 'success')
 permissions:
   contents: read
   pull-requests: read
@@ -69,6 +70,9 @@ safe-outputs:
           with:
             github-token: ${{ secrets.DEPENDABOT_MERGE_TOKEN }}
             script: |
+              if (process.env.GH_AW_DETECTION_CONCLUSION !== 'success') {
+                throw new Error('Threat detection must explicitly succeed before processing agent output');
+              }
               const fs = require('node:fs');
               const items = JSON.parse(fs.readFileSync(process.env.GH_AW_AGENT_OUTPUT, 'utf8')).items;
               const requests = items.filter(item => item.type === 'process_dependabot_pr');
@@ -112,7 +116,10 @@ one action:
   `@dependabot recreate` at most once per PR, and only on a bot-only branch.
 - Merge only with successful current-head checks, both Azure DevOps
   `Build and Publish` checks present, no failing/pending commit statuses,
-  an up-to-date base, and no protection/review blockers.
+  an up-to-date base, and no protection/review blockers. Require strict
+  server-side up-to-date protection with both Azure Pipelines checks pinned
+  to app 9426 and enforcement for administrators; missing or unreadable
+  protection is a blocker, never permission to merge.
 
 An empty legacy commit-status list is not proof of failure, but an empty
 check list is never green. `UNSTABLE` alone is not proof of failed CI:
@@ -120,7 +127,7 @@ the Azure DevOps checks previously passed while the empty legacy-status API
 reported `pending`. Conversely, old-head successes must never authorize a merge
 after a rebase or the version-bump workflow pushes a new commit.
 
-Do not wait or poll for CI inside this run. Later PR events, pushes to `main`,
+Do not wait or poll for CI inside this run. Later CI completions, pushes to `main`,
 and the scheduled retry will reassess fresh state. Do not select another PR
 after submitting a safe output; its execution happens after your turn ends.
 Summarize the selected PR, inspected head, evidence, and requested action,

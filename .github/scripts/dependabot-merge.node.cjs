@@ -1,5 +1,7 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
 const processPR = require('./dependabot-merge.cjs');
 
 const SHA = 'a'.repeat(40);
@@ -23,12 +25,20 @@ function fixture() {
         commits: [{author: {login: 'dependabot[bot]'}, committer: {login: 'dependabot[bot]'}}],
         checks: green(), statuses: [], comments: [], reviews: [],
         behind: 0, base: BASE, old: true, merges: [], posted: [], reads: [], messages: [],
-        prReads: 0, baseReads: 0, ciReads: 0
+        prReads: 0, baseReads: 0, ciReads: 0,
+        protection: {
+            enforce_admins: {enabled: true},
+            required_status_checks: {
+                strict: true,
+                checks: green().map(check => ({context: check.name, app_id: 9426}))
+            }
+        }
     };
     const github = {
         rest: {
             repos: {
                 get: async () => ({data: {full_name: 'owner/repo', default_branch: 'main', allow_merge_commit: true}}),
+                getBranchProtection: async () => ({data: state.protection}),
                 getBranch: async () => {
                     state.baseReads++;
                     return {data: {commit: {sha: state.base}}};
@@ -66,7 +76,8 @@ function fixture() {
             issues: {
                 listComments: () => state.comments,
                 createComment: async args => { state.posted.push(args); }
-            }
+            },
+            users: {getAuthenticated: async () => ({data: {id: 42}})}
         },
         paginate: async (method, args) => {
             state.reads.push(args);
@@ -128,7 +139,7 @@ test('rebases a behind branch instead of using stale green checks, and deduplica
     await run();
     assert.equal(state.merges.length, 0);
     assert.match(state.posted[0].body, /^@dependabot rebase\n/);
-    state.comments = [{body: state.posted[0].body}];
+    state.comments = [{body: state.posted[0].body, user: {id: 42}}];
     await run();
     assert.equal(state.posted.length, 1);
 });
@@ -143,10 +154,84 @@ for (const checks of [[], green().slice(0, 1), green().map(check => ({...check, 
         state.old = true;
         await run();
         assert.match(state.posted[0].body, /^@dependabot recreate\n/);
-        state.comments = [{body: state.posted[0].body}];
+        state.comments = [{body: state.posted[0].body, user: {id: 42}}];
         await run();
         assert.equal(state.posted.length, 1);
         assert.equal(state.merges.length, 0);
+    });
+}
+
+for (const mode of ['not-strict', 'admin-bypass', 'wrong-app', 'missing-check', 'missing-policy', 'unreadable-policy']) {
+    test(`refuses merging with ${mode} protection`, async () => {
+        const {state, github, run} = fixture();
+        if (mode === 'not-strict') state.protection.required_status_checks.strict = false;
+        if (mode === 'admin-bypass') state.protection.enforce_admins.enabled = false;
+        if (mode === 'wrong-app') state.protection.required_status_checks.checks[0].app_id = 1;
+        if (mode === 'missing-check') state.protection.required_status_checks.checks.pop();
+        if (mode === 'missing-policy') state.protection = {};
+        if (mode === 'unreadable-policy') {
+            github.rest.repos.getBranchProtection = async () => { throw new Error('Forbidden'); };
+        }
+        await assert.rejects(run, /requires strict|Forbidden/);
+        assert.equal(state.merges.length, 0);
+    });
+}
+
+for (const recovery of ['rebase', 'recreate']) {
+    for (const spoof of ['other-user', 'missing-user', 'missing-command', 'wrong-command']) {
+        test(`ignores ${spoof} marker for ${recovery}`, async () => {
+            const {state, run} = fixture();
+            if (recovery === 'rebase') state.behind = 1;
+            else state.checks = [];
+            const marker = recovery === 'rebase' ?
+                `<!-- dependabot-merge:rebase:${SHA}:${BASE} -->` :
+                '<!-- dependabot-merge:recreate -->';
+            const comment = {body: `@dependabot ${recovery}\n\n${marker}`, user: {id: 42}};
+            if (spoof === 'other-user') comment.user.id = 99;
+            if (spoof === 'missing-user') delete comment.user;
+            if (spoof === 'missing-command') comment.body = marker;
+            if (spoof === 'wrong-command') comment.body = `@dependabot ignore\n\n${marker}`;
+            state.comments = [comment];
+            await run();
+            assert.equal(state.posted.length, 1);
+            assert.match(state.posted[0].body, new RegExp(`^@dependabot ${recovery}\\n`));
+            assert.equal(state.merges.length, 0);
+        });
+    }
+}
+
+const workflow = fs.readFileSync(`${__dirname}/../workflows/dependabot-merge.md`, 'utf8');
+const outputScript = workflow.match(/            script: \|\n([\s\S]*?)\n---/)[1]
+    .split('\n').map(line => line.slice(14)).join('\n');
+
+for (const conclusion of [undefined, '', 'failure', 'warning', 'skipped', 'success']) {
+    test(`safe-output script rejects detection=${conclusion} unless explicitly successful`, async () => {
+        let outputRead = false;
+        let handled = false;
+        const sandbox = {
+            process: {env: {GH_AW_DETECTION_CONCLUSION: conclusion, GH_AW_AGENT_OUTPUT: 'output.json'}},
+            github: {}, context: {}, core: {},
+            require: name => {
+                if (name === 'node:fs') return {
+                    readFileSync: () => {
+                        outputRead = true;
+                        return JSON.stringify({items: [{type: 'process_dependabot_pr', ...request}]});
+                    }
+                };
+                assert.equal(name, './.github/scripts/dependabot-merge.cjs');
+                return async () => { handled = true; };
+            }
+        };
+        const action = vm.runInNewContext(`(async () => {${outputScript}\n})()`, sandbox);
+        if (conclusion === 'success') {
+            await action;
+            assert.equal(outputRead, true);
+            assert.equal(handled, true);
+        } else {
+            await assert.rejects(action, /Threat detection must explicitly succeed/);
+            assert.equal(outputRead, false);
+            assert.equal(handled, false);
+        }
     });
 }
 
