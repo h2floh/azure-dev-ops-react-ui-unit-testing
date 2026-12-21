@@ -24,6 +24,7 @@ permissions:
   checks: read
   statuses: read
   actions: read
+  copilot-requests: write
 concurrency:
   group: dependabot-sequential-merge
   cancel-in-progress: false
