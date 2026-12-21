@@ -46,7 +46,14 @@ module.exports = async function processPR({github, context, core}, request) {
         ...repo, issue_number: number, per_page: 100
     });
     const hasRecoveryRequest = async (command, marker) => {
-        const {data: actor} = await github.rest.users.getAuthenticated();
+        let actor;
+        try {
+            ({data: actor} = await github.rest.users.getAuthenticated());
+        } catch (error) {
+            if (error.status !== 403) throw error;
+            return comments.some(comment => comment.user?.login === 'github-actions[bot]' &&
+                comment.body?.split(/\r?\n/)[0] === command && comment.body.includes(marker));
+        }
         return comments.some(comment => comment.user?.id === actor.id &&
             comment.body?.split(/\r?\n/)[0] === command && comment.body.includes(marker));
     };
@@ -122,7 +129,15 @@ module.exports = async function processPR({github, context, core}, request) {
     }
     if (!repository.allow_merge_commit) throw new Error('Merge commits are disabled; review the merge policy');
     // The merge API pins only the head. Strict server-side checks close the base-update race.
-    const {data: protection} = await github.rest.repos.getBranchProtection({...repo, branch: base});
+    let protection;
+    try {
+        ({data: protection} = await github.rest.repos.getBranchProtection({...repo, branch: base}));
+    } catch (error) {
+        if ([403, 404].includes(error.status)) {
+            return result(`#${number}: blocked; branch protection could not be verified.`);
+        }
+        throw error;
+    }
     const required = protection.required_status_checks;
     if (required?.strict !== true || protection.enforce_admins?.enabled !== true ||
         !CHECKS.every(name => required.checks?.some(check => check.context === name && check.app_id === 9426))) {

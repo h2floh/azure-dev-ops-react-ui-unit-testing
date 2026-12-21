@@ -24,6 +24,7 @@ permissions:
   checks: read
   statuses: read
   actions: read
+  copilot-requests: write
 concurrency:
   group: dependabot-sequential-merge
   cancel-in-progress: false
@@ -47,9 +48,10 @@ safe-outputs:
       description: Revalidate and process exactly one Dependabot PR. May merge, request a rebase, or recover missing CI.
       runs-on: ubuntu-latest
       permissions:
-        contents: read
-        pull-requests: read
         checks: read
+        contents: write
+        issues: write
+        pull-requests: write
         statuses: read
       inputs:
         pull_number:
@@ -68,7 +70,7 @@ safe-outputs:
             sparse-checkout: .github/scripts
         - uses: actions/github-script@v9.0.0
           with:
-            github-token: ${{ secrets.DEPENDABOT_MERGE_TOKEN }}
+            github-token: ${{ secrets.DEPENDABOT_MERGE_TOKEN || secrets.GH_AW_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
             script: |
               if (process.env.GH_AW_DETECTION_CONCLUSION !== 'success') {
                 throw new Error('Threat detection must explicitly succeed before processing agent output');
