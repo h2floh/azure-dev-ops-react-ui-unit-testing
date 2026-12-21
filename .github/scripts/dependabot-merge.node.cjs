@@ -205,6 +205,36 @@ for (const recovery of ['rebase', 'recreate']) {
     }
 }
 
+test('deduplicates workflow-bot recovery comments when the token cannot read its authenticated user', async () => {
+    const {state, github, run} = fixture();
+    state.behind = 1;
+    state.comments = [{
+        body: `@dependabot rebase\n\n<!-- dependabot-merge:rebase:${SHA}:${BASE} -->`,
+        user: {login: 'github-actions[bot]'}
+    }];
+    github.rest.users.getAuthenticated = async () => {
+        throw Object.assign(new Error('Resource not accessible by integration'), {status: 403});
+    };
+    await run();
+    assert.equal(state.posted.length, 0);
+    assert.equal(state.merges.length, 0);
+});
+
+test('does not trust another bot recovery comment when authenticated-user access is denied', async () => {
+    const {state, github, run} = fixture();
+    state.behind = 1;
+    state.comments = [{
+        body: `@dependabot rebase\n\n<!-- dependabot-merge:rebase:${SHA}:${BASE} -->`,
+        user: {login: 'another-bot[bot]'}
+    }];
+    github.rest.users.getAuthenticated = async () => {
+        throw Object.assign(new Error('Resource not accessible by integration'), {status: 403});
+    };
+    await run();
+    assert.equal(state.posted.length, 1);
+    assert.equal(state.merges.length, 0);
+});
+
 const workflow = fs.readFileSync(`${__dirname}/../workflows/dependabot-merge.md`, 'utf8');
 const compiledWorkflow = fs.readFileSync(`${__dirname}/../workflows/dependabot-merge.lock.yml`, 'utf8');
 const outputScript = workflow.match(/            script: \|\n([\s\S]*?)\n---/)[1]
