@@ -46,7 +46,14 @@ module.exports = async function processPR({github, context, core}, request) {
         ...repo, issue_number: number, per_page: 100
     });
     const hasRecoveryRequest = async (command, marker) => {
-        const {data: actor} = await github.rest.users.getAuthenticated();
+        let actor;
+        try {
+            ({data: actor} = await github.rest.users.getAuthenticated());
+        } catch (error) {
+            if (error.status !== 403) throw error;
+            return comments.some(comment => comment.user?.login === 'github-actions[bot]' &&
+                comment.body?.split(/\r?\n/)[0] === command && comment.body.includes(marker));
+        }
         return comments.some(comment => comment.user?.id === actor.id &&
             comment.body?.split(/\r?\n/)[0] === command && comment.body.includes(marker));
     };
