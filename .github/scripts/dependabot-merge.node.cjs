@@ -170,9 +170,14 @@ for (const mode of ['not-strict', 'admin-bypass', 'wrong-app', 'missing-check', 
         if (mode === 'missing-check') state.protection.required_status_checks.checks.pop();
         if (mode === 'missing-policy') state.protection = {};
         if (mode === 'unreadable-policy') {
-            github.rest.repos.getBranchProtection = async () => { throw new Error('Forbidden'); };
+            github.rest.repos.getBranchProtection = async () => {
+                throw Object.assign(new Error('Forbidden'), {status: 403});
+            };
+            await run();
+            assert.match(state.messages.at(-1), /blocked; branch protection could not be verified/);
+        } else {
+            await assert.rejects(run, /requires strict|Forbidden/);
         }
-        await assert.rejects(run, /requires strict|Forbidden/);
         assert.equal(state.merges.length, 0);
     });
 }
@@ -201,8 +206,20 @@ for (const recovery of ['rebase', 'recreate']) {
 }
 
 const workflow = fs.readFileSync(`${__dirname}/../workflows/dependabot-merge.md`, 'utf8');
+const compiledWorkflow = fs.readFileSync(`${__dirname}/../workflows/dependabot-merge.lock.yml`, 'utf8');
 const outputScript = workflow.match(/            script: \|\n([\s\S]*?)\n---/)[1]
     .split('\n').map(line => line.slice(14)).join('\n');
+
+test('processor uses the workflow token with only its required permissions', () => {
+    const sourceJob = workflow.match(/    process-dependabot-pr:\n([\s\S]*?)\n---/)[1];
+    const compiledJob = compiledWorkflow.match(/  process_dependabot_pr:\n([\s\S]*?)\n  safe_outputs:/)[1];
+    for (const job of [sourceJob, compiledJob]) {
+        assert.match(job, /contents:\s*write/);
+        assert.match(job, /issues:\s*write/);
+        assert.match(job, /pull-requests:\s*write/);
+        assert.match(job, /github-token:\s*\$\{\{\s*secrets\.DEPENDABOT_MERGE_TOKEN\s*\|\|\s*secrets\.GH_AW_GITHUB_TOKEN\s*\|\|\s*secrets\.GITHUB_TOKEN\s*\}\}/);
+    }
+});
 
 for (const conclusion of [undefined, '', 'failure', 'warning', 'skipped', 'success']) {
     test(`safe-output script rejects detection=${conclusion} unless explicitly successful`, async () => {

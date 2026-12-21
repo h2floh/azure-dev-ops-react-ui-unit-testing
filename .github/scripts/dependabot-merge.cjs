@@ -122,7 +122,15 @@ module.exports = async function processPR({github, context, core}, request) {
     }
     if (!repository.allow_merge_commit) throw new Error('Merge commits are disabled; review the merge policy');
     // The merge API pins only the head. Strict server-side checks close the base-update race.
-    const {data: protection} = await github.rest.repos.getBranchProtection({...repo, branch: base});
+    let protection;
+    try {
+        ({data: protection} = await github.rest.repos.getBranchProtection({...repo, branch: base}));
+    } catch (error) {
+        if ([403, 404].includes(error.status)) {
+            return result(`#${number}: blocked; branch protection could not be verified.`);
+        }
+        throw error;
+    }
     const required = protection.required_status_checks;
     if (required?.strict !== true || protection.enforce_admins?.enabled !== true ||
         !CHECKS.every(name => required.checks?.some(check => check.context === name && check.app_id === 9426))) {
