@@ -136,9 +136,18 @@ one action:
 - Merge only with successful current-head checks, both Azure DevOps
   `Build and Publish` checks present, no failing/pending commit statuses,
   an up-to-date base, and no protection/review blockers. Require strict
-  server-side up-to-date protection with both Azure Pipelines checks pinned
-  to app 9426 and enforcement for administrators; missing or unreadable
-  protection is a blocker, never permission to merge.
+  server-side up-to-date protection. Accept either classic branch protection
+  with both Azure Pipelines checks pinned to app 9426 and enforcement for
+  administrators, or an effective active ruleset requiring the long-named Azure
+  Pipelines check pinned to app 9426 and `CodeQL` pinned to app 57789, with strict
+  up-to-date checks and an empty bypass list (including administrators).
+  Both Azure Pipelines checks must still pass on the current head in either case.
+  A 404 from classic protection may mean rulesets are in use; the handler then
+  reads effective branch rules and their source ruleset's bypass actors.
+  Missing, unreadable, bypassable, or insufficient protection is a blocker,
+  never permission to merge. Use an Actions secret `DEPENDABOT_MERGE_TOKEN`
+  with repository Administration read, Contents/Pull requests/Issues write,
+  and Checks/Commit statuses read permissions to inspect and enforce this policy.
 
 An empty legacy commit-status list is not proof of failure, but an empty
 check list is never green. `UNSTABLE` alone is not proof of failed CI:
