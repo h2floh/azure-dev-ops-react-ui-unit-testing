@@ -146,8 +146,13 @@ one action:
   reads effective branch rules and their source ruleset's bypass actors.
   Missing, unreadable, bypassable, or insufficient protection is a blocker,
   never permission to merge. Use an Actions secret `DEPENDABOT_MERGE_TOKEN`
-  with repository Administration read, Contents/Pull requests/Issues write,
-  and Checks/Commit statuses read permissions to inspect and enforce this policy.
+  with repository Contents/Pull requests/Issues write and Checks/Commit
+  statuses read permissions. Classic branch protection needs Administration
+  read. For rulesets, GitHub returns `bypass_actors` only to callers with
+  write access to the ruleset, so the token needs repository Administration
+  read and write and its owner must be authorized to manage rulesets. The
+  handler never changes protections; an omitted `bypass_actors` list still
+  blocks the merge (fail closed).
 
 An empty legacy commit-status list is not proof of failure, but an empty
 check list is never green. `UNSTABLE` alone is not proof of failed CI:
