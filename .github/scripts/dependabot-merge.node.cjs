@@ -39,6 +39,7 @@ function fixture() {
     const github = {
         request: async (route, args) => {
             assert.equal(route, 'GET /repos/{owner}/{repo}/rulesets/{ruleset_id}');
+            if (state.rulesets) return {data: structuredClone(state.rulesets[args.ruleset_id])};
             assert.equal(args.ruleset_id, 123);
             return {data: structuredClone(state.ruleset)};
         },
@@ -301,6 +302,18 @@ test('accepts effective strict ruleset protection with pinned Azure and CodeQL c
     assert.equal(state.merges.length, 1);
     assert.equal(state.merges[0].sha, SHA);
     assert.equal(state.ruleReads.length, 1);
+});
+
+test('accepts a later compliant ruleset when an earlier matching one is bypassable', async () => {
+    const {state, github, run} = fixture();
+    useRuleset(state, github);
+    state.rules.push({...structuredClone(state.rules[0]), ruleset_id: 456});
+    state.rulesets = {
+        123: {enforcement: 'active', bypass_actors: [{actor_id: 5, actor_type: 'RepositoryRole', bypass_mode: 'always'}]},
+        456: {enforcement: 'active', bypass_actors: []}
+    };
+    await run();
+    assert.equal(state.merges.length, 1);
 });
 
 for (const mode of ['missing-rules', 'not-strict', 'wrong-azure-app', 'wrong-codeql-app', 'missing-codeql',

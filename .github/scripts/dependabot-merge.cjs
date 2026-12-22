@@ -194,31 +194,38 @@ module.exports = async function processPR({github, context, core}, request) {
             {context: CHECKS[1], app_id: 9426},
             {context: 'CodeQL', app_id: 57789}
         ];
-        let rules;
-        let ruleset;
+        let compliant = false;
         try {
-            rules = await github.paginate('GET /repos/{owner}/{repo}/rules/branches/{branch}', {
+            const rules = await github.paginate('GET /repos/{owner}/{repo}/rules/branches/{branch}', {
                 ...repo, branch: base, per_page: 100
             });
-            const rule = rules.find(rule => rule.type === 'required_status_checks' &&
+            const ids = [...new Set(rules.filter(rule => rule.type === 'required_status_checks' &&
                 rule.parameters?.strict_required_status_checks_policy === true &&
+                Number.isSafeInteger(rule.ruleset_id) &&
                 required.every(check => rule.parameters.required_status_checks?.some(status =>
-                    status.context === check.context && status.integration_id === check.app_id)));
-            if (!rule || !Number.isSafeInteger(rule.ruleset_id)) {
+                    status.context === check.context && status.integration_id === check.app_id)))
+                .map(rule => rule.ruleset_id))];
+            if (!ids.length) {
                 return result(`#${number}: blocked; effective rulesets must require strict up-to-date Azure Pipelines and CodeQL checks pinned to their apps.`);
             }
-            ({data: ruleset} = await github.request('GET /repos/{owner}/{repo}/rulesets/{ruleset_id}', {
-                ...repo, ruleset_id: rule.ruleset_id, includes_parents: true
-            }));
+            for (const id of ids) {
+                const {data: ruleset} = await github.request('GET /repos/{owner}/{repo}/rulesets/{ruleset_id}', {
+                    ...repo, ruleset_id: id, includes_parents: true
+                });
+                // A PAT owned by an administrator can use an always-bypass grant.
+                if (ruleset.enforcement === 'active' && Array.isArray(ruleset.bypass_actors) &&
+                    ruleset.bypass_actors.length === 0) {
+                    compliant = true;
+                    break;
+                }
+            }
         } catch (error) {
             if ([403, 404].includes(error.status)) {
                 return result(`#${number}: blocked; effective ruleset protection or bypass actors could not be verified.`);
             }
             throw error;
         }
-        // A PAT owned by an administrator can use an always-bypass grant.
-        if (ruleset.enforcement !== 'active' || !Array.isArray(ruleset.bypass_actors) ||
-            ruleset.bypass_actors.length !== 0) {
+        if (!compliant) {
             return result(`#${number}: blocked; the required-check ruleset must be active with an empty bypass list, including administrators.`);
         }
         if (await ciState(required) !== 'green') {
