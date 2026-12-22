@@ -23,6 +23,7 @@ function fixture() {
         },
         files: [{filename: 'package-lock.json', status: 'modified'}],
         commits: [{author: {login: 'dependabot[bot]'}, committer: {login: 'dependabot[bot]'}}],
+        commitDetails: {}, manifests: {}, ancestryStatus: 'ahead',
         checks: green(), statuses: [], comments: [], reviews: [],
         behind: 0, base: BASE, old: true, merges: [], posted: [], reads: [], messages: [],
         prReads: 0, baseReads: 0, ciReads: 0,
@@ -43,9 +44,16 @@ function fixture() {
                     state.baseReads++;
                     return {data: {commit: {sha: state.base}}};
                 },
-                compareCommitsWithBasehead: async () => ({data: {behind_by: state.behind}}),
+                compareCommitsWithBasehead: async () => ({data: {
+                    behind_by: state.behind, status: state.ancestryStatus
+                }}),
                 listCommitStatusesForRef: () => state.statuses,
-                getCommit: async () => ({data: {commit: {committer: {
+                getContent: async ({ref}) => {
+                    assert.ok(Object.hasOwn(state.manifests, ref), `Unexpected manifest ref ${ref}`);
+                    return {data: {type: 'file', encoding: 'base64',
+                        content: Buffer.from(JSON.stringify(state.manifests[ref])).toString('base64')}};
+                },
+                getCommit: async ({ref}) => ({data: state.commitDetails[ref] ?? {commit: {committer: {
                     date: new Date(Date.now() - (state.old ? 3600000 : 1000)).toISOString()
                 }}}})
             },
@@ -89,6 +97,101 @@ function fixture() {
         summary: {addRaw() { return this; }, async write() {}}
     };
     return {state, github, run: () => processPR({github, core, context: {repo: {owner: 'owner', repo: 'repo'}}}, request)};
+}
+
+function addVersionBump(state) {
+    const parent = 'c'.repeat(40);
+    state.commits.push({
+        sha: SHA, author: {login: 'person'}, committer: {login: 'person'},
+        parents: [{sha: parent}],
+        commit: {message: 'bumping patch version number\n\nSigned-off-by: person'}
+    });
+    state.pr.commits++;
+    state.commitDetails[SHA] = {files: [{filename: 'azure-devops-extension.json', status: 'modified'}]};
+    state.manifests[parent] = {id: 'extension', version: '0.1.187', files: [{path: 'dist'}]};
+    state.manifests[SHA] = {...state.manifests[parent], version: '0.1.188'};
+}
+
+function addBaseMerge(state) {
+    state.commits.push({
+        sha: 'd'.repeat(40), author: {login: 'person'}, committer: {login: 'web-flow'},
+        parents: [{sha: 'c'.repeat(40)}, {sha: BASE}],
+        commit: {
+            message: `Merge branch 'main' into ${state.pr.head.ref}`,
+            verification: {verified: true}
+        }
+    });
+    state.pr.commits++;
+}
+
+test('merges a Dependabot update with human-attributed main synchronizations and workflow version bumps', async () => {
+    const {state, run} = fixture();
+    addBaseMerge(state);
+    addVersionBump(state);
+    await run();
+    assert.equal(state.merges.length, 1);
+    assert.equal(state.merges[0].sha, SHA);
+    assert.equal(state.posted.length, 0);
+});
+
+for (const mode of ['unverified', 'foreign-parent', 'octopus', 'wrong-branch', 'non-web-flow']) {
+    test(`rejects ${mode} human-attributed merge`, async () => {
+        const {state, run} = fixture();
+        addBaseMerge(state);
+        const commit = state.commits.at(-1);
+        if (mode === 'unverified') commit.commit.verification.verified = false;
+        if (mode === 'foreign-parent') state.ancestryStatus = 'diverged';
+        if (mode === 'octopus') commit.parents.push({sha: SHA});
+        if (mode === 'wrong-branch') commit.commit.message = "Merge branch 'other'";
+        if (mode === 'non-web-flow') commit.committer.login = 'person';
+        await run();
+        assert.equal(state.merges.length, 0);
+        assert.equal(state.posted.length, 0);
+        assert.match(state.messages.at(-1), /edits outside/);
+    });
+}
+
+for (const mode of ['extra-file', 'renamed-file', 'manifest-edit', 'nested-edit', 'minor-bump',
+    'patch-jump', 'no-bump', 'invalid-version', 'wrong-title', 'no-parent']) {
+    test(`rejects a human-attributed version bump with ${mode}`, async () => {
+        const {state, run} = fixture();
+        addVersionBump(state);
+        if (mode === 'extra-file') state.commitDetails[SHA].files.push({filename: 'package.json', status: 'modified'});
+        if (mode === 'renamed-file') state.commitDetails[SHA].files[0].status = 'renamed';
+        if (mode === 'manifest-edit') state.manifests[SHA].id = 'different-extension';
+        if (mode === 'nested-edit') state.manifests[SHA].files = [{path: 'malicious'}];
+        if (mode === 'minor-bump') state.manifests[SHA].version = '0.2.0';
+        if (mode === 'patch-jump') state.manifests[SHA].version = '0.1.189';
+        if (mode === 'no-bump') state.manifests[SHA].version = '0.1.187';
+        if (mode === 'invalid-version') state.manifests[SHA].version = 'not-a-version';
+        if (mode === 'wrong-title') state.commits.at(-1).commit.message = 'manual edit';
+        if (mode === 'no-parent') state.commits.at(-1).parents = [];
+        await run();
+        assert.equal(state.merges.length, 0);
+        assert.equal(state.posted.length, 0);
+        assert.match(state.messages.at(-1), /edits outside/);
+    });
+}
+
+test('surfaces unavailable manifest evidence without merging or recovering', async () => {
+    const {state, github, run} = fixture();
+    addVersionBump(state);
+    github.rest.repos.getContent = async () => ({data: {type: 'file', encoding: 'none'}});
+    await assert.rejects(run, /manifest content is unavailable/);
+    assert.equal(state.merges.length, 0);
+    assert.equal(state.posted.length, 0);
+});
+
+for (const addCommit of [addVersionBump, addBaseMerge]) {
+    test(`does not recreate missing CI after ${addCommit.name}`, async () => {
+        const {state, run} = fixture();
+        addCommit(state);
+        state.checks = [];
+        await run();
+        assert.equal(state.merges.length, 0);
+        assert.equal(state.posted.length, 0);
+        assert.match(state.messages.at(-1), /manual recovery required/);
+    });
 }
 
 test('merges a green UNSTABLE PR with no legacy statuses, pinned to the inspected SHA', async () => {
