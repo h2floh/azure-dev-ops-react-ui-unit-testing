@@ -93,8 +93,24 @@ change branch protection, enable auto-merge, or change PR descriptions.
 List open PRs authored by `dependabot[bot]` targeting `main` from same-repository
 `dependabot/` branches, in ascending PR-number order. Inspect at most 50 PRs per
 run, loading diffs, commit authors, checks, and recent recovery comments only as
-needed. Ignore drafts, human-modified branches, and PRs with changes outside
+needed. Ignore drafts and PRs with changes outside
 `package.json`, `package-lock.json`, and `azure-devops-extension.json`.
+
+The longstanding `Auto Increase Extension Version Number` workflow attributes
+its commits to the triggering actor, who may be human. Do not reject a branch
+solely because commit authors include humans. In addition to bot-authored commits
+(including verified `web-flow` rebases), allow these narrowly scoped exceptions:
+
+- Verified `web-flow` merges of `main` into the PR branch, with exactly two
+  parents and the second parent equal to or an ancestor of current `main`.
+- Single-parent commits titled `bumping patch version number` that modify only
+  `azure-devops-extension.json`, increase its top-level patch version by exactly
+  one, and leave all other JSON values unchanged. Inspect the commit's files and
+  the manifest at both immutable parent and commit SHAs; the title alone is not
+  evidence of a workflow-generated change.
+
+Ignore branches with other human modifications. The deterministic handler
+independently verifies these exceptions; do not modify the version-bump workflow.
 
 Select the oldest actionable PR. Review its dependency diff for compatibility
 problems, unrelated modifications, package-script changes, suspicious registry
@@ -103,8 +119,7 @@ objections or known compatibility/security problems. When CI fails, inspect the
 available failing job logs and explain the blocker; never suppress or fix tests
 to obtain a merge. Skip blocked PRs rather than holding up independent updates.
 Prefer the newest version bump when multiple PRs update the same dependency;
-do not merge a superseded bump or close its PR automatically. Bot-authored commits
-may have GitHub's verified `web-flow` committer after server-side rebasing.
+do not merge a superseded bump or close its PR automatically.
 
 Use the custom `process_dependabot_pr` safe output at most ONCE, passing the
 selected PR number and its exact inspected head SHA. The deterministic handler
@@ -116,6 +131,8 @@ one action:
 - If CI is pending, leave it alone for a subsequent run.
 - If expected CI is absent for at least 30 minutes on that head, request
   `@dependabot recreate` at most once per PR, and only on a bot-only branch.
+  If a branch contains the allowed human-attributed merges or version bumps,
+  report missing CI for manual recovery instead; never recreate that branch.
 - Merge only with successful current-head checks, both Azure DevOps
   `Build and Publish` checks present, no failing/pending commit statuses,
   an up-to-date base, and no protection/review blockers. Require strict
