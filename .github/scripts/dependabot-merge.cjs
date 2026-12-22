@@ -62,6 +62,7 @@ module.exports = async function processPR({github, context, core}, request) {
         }));
         const [before, after] = manifests;
         const version = /^(\d+)\.(\d+)\.(\d+)$/;
+        if (typeof before.version !== 'string' || typeof after.version !== 'string') return false;
         const oldVersion = version.exec(before.version);
         const newVersion = version.exec(after.version);
         if (!oldVersion || !newVersion || oldVersion[1] !== newVersion[1] ||
