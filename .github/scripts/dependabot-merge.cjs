@@ -1,3 +1,5 @@
+const {isDeepStrictEqual} = require('node:util');
+
 const FILES = new Set(['package.json', 'package-lock.json', 'azure-devops-extension.json']);
 const BOTS = new Set(['dependabot[bot]', 'github-actions[bot]']);
 const CHECKS = [
@@ -36,11 +38,50 @@ module.exports = async function processPR({github, context, core}, request) {
         return result(`#${number}: skipped; changes exceed the dependency-update file allowlist.`);
     }
     const commits = await github.paginate(github.rest.pulls.listCommits, {...args, per_page: 100});
-    if (!commits.length || commits.length !== pr.commits ||
-        commits.some(commit => !BOTS.has(commit.author?.login) ||
-            !(BOTS.has(commit.committer?.login) ||
-              (commit.committer?.login === 'web-flow' && commit.commit?.verification?.verified)))) {
-        return result(`#${number}: skipped; branch includes non-bot or unverified authorship.`);
+    if (!commits.length || commits.length !== pr.commits) {
+        return result(`#${number}: skipped; commit history is incomplete.`);
+    }
+    const isBotCommit = (commit) => BOTS.has(commit.author?.login) &&
+        (BOTS.has(commit.committer?.login) ||
+         (commit.committer?.login === 'web-flow' && commit.commit?.verification?.verified));
+    const botOnly = commits.every(isBotCommit);
+    const isVersionBump = async (commit) => {
+        if (commit.parents?.length !== 1 ||
+            commit.commit?.message?.split('\n')[0] !== 'bumping patch version number') return false;
+        const {data: detail} = await github.rest.repos.getCommit({...repo, ref: commit.sha});
+        if (detail.files?.length !== 1 || detail.files[0].filename !== 'azure-devops-extension.json' ||
+            detail.files[0].status !== 'modified') return false;
+        const manifests = await Promise.all([commit.parents[0].sha, commit.sha].map(async ref => {
+            const {data: file} = await github.rest.repos.getContent({
+                ...repo, path: 'azure-devops-extension.json', ref
+            });
+            if (file.type !== 'file' || file.encoding !== 'base64' || !file.content) {
+                throw new Error('Version-bump manifest content is unavailable');
+            }
+            return JSON.parse(Buffer.from(file.content, 'base64').toString('utf8'));
+        }));
+        const [before, after] = manifests;
+        const version = /^(\d+)\.(\d+)\.(\d+)$/;
+        if (typeof before.version !== 'string' || typeof after.version !== 'string') return false;
+        const oldVersion = version.exec(before.version);
+        const newVersion = version.exec(after.version);
+        if (!oldVersion || !newVersion || oldVersion[1] !== newVersion[1] ||
+            oldVersion[2] !== newVersion[2] ||
+            BigInt(newVersion[3]) !== BigInt(oldVersion[3]) + 1n) return false;
+        return isDeepStrictEqual({...before, version: after.version}, after);
+    };
+    for (const commit of commits) {
+        if (isBotCommit(commit)) continue;
+        if (commit.parents?.length === 2 && commit.committer?.login === 'web-flow' &&
+            commit.commit?.verification?.verified &&
+            commit.commit.message.split('\n')[0] === `Merge branch '${base}' into ${pr.head.ref}`) {
+            const {data: ancestry} = await github.rest.repos.compareCommitsWithBasehead({
+                ...repo, basehead: `${commit.parents[1].sha}...${baseSha}`
+            });
+            if (['ahead', 'identical'].includes(ancestry.status)) continue;
+        }
+        if (await isVersionBump(commit)) continue;
+        return result(`#${number}: skipped; branch includes edits outside bot updates, verified base merges, or version-only workflow bumps.`);
     }
     const comments = await github.paginate(github.rest.issues.listComments, {
         ...repo, issue_number: number, per_page: 100
@@ -100,6 +141,9 @@ module.exports = async function processPR({github, context, core}, request) {
         return result(`#${number}: blocked by unsuccessful current-head CI; no merge or automatic retry.`);
     }
     if (ci === 'missing') {
+        if (!botOnly) {
+            return result(`#${number}: missing CI on a branch with base merges or version-workflow commits; manual recovery required, not recreation.`);
+        }
         const {data: commit} = await github.rest.repos.getCommit({...repo, ref: sha});
         const age = Date.now() - Date.parse(commit.commit.committer.date);
         if (!Number.isFinite(age) || age < 30 * 60 * 1000) {
