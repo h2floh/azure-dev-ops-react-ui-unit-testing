@@ -117,7 +117,7 @@ module.exports = async function processPR({github, context, core}, request) {
         return comment(`@dependabot rebase\n\n${marker}`);
     }
 
-    const ciState = async () => {
+    const ciState = async (additionalChecks = []) => {
         const checks = await github.paginate(github.rest.checks.listForRef, {
             ...repo, ref: sha, filter: 'latest', per_page: 100
         });
@@ -130,8 +130,9 @@ module.exports = async function processPR({github, context, core}, request) {
             latestStatuses.some(status => status.state === 'pending')) return 'pending';
         if (checks.some(check => check.conclusion !== 'success') ||
             latestStatuses.some(status => status.state !== 'success')) return 'failed';
-        return CHECKS.every(name => checks.some(check =>
-            check.name === name && check.app?.id === 9426)) ? 'green' : 'missing';
+        const expected = [...CHECKS.map(context => ({context, app_id: 9426})), ...additionalChecks];
+        return expected.every(required => checks.some(check =>
+            check.name === required.context && check.app?.id === required.app_id)) ? 'green' : 'missing';
     };
     const ci = await ciState();
     if (ci === 'pending') {
@@ -177,15 +178,60 @@ module.exports = async function processPR({github, context, core}, request) {
     try {
         ({data: protection} = await github.rest.repos.getBranchProtection({...repo, branch: base}));
     } catch (error) {
-        if ([403, 404].includes(error.status)) {
+        if (error.status === 403) {
             return result(`#${number}: blocked; branch protection could not be verified.`);
         }
-        throw error;
+        if (error.status !== 404) throw error;
     }
-    const required = protection.required_status_checks;
-    if (required?.strict !== true || protection.enforce_admins?.enabled !== true ||
-        !CHECKS.every(name => required.checks?.some(check => check.context === name && check.app_id === 9426))) {
-        throw new Error('Merging requires strict up-to-date branch protection, enforced for admins, with both Azure Pipelines checks pinned to app 9426');
+    if (protection) {
+        const required = protection.required_status_checks;
+        if (required?.strict !== true || protection.enforce_admins?.enabled !== true ||
+            !CHECKS.every(name => required.checks?.some(check => check.context === name && check.app_id === 9426))) {
+            throw new Error('Merging requires strict up-to-date branch protection, enforced for admins, with both Azure Pipelines checks pinned to app 9426');
+        }
+    } else {
+        const required = [
+            {context: CHECKS[1], app_id: 9426},
+            {context: 'CodeQL', app_id: 57789}
+        ];
+        let compliant = false;
+        try {
+            const rules = await github.paginate('GET /repos/{owner}/{repo}/rules/branches/{branch}', {
+                ...repo, branch: base, per_page: 100
+            });
+            const ids = [...new Set(rules.filter(rule => rule.type === 'required_status_checks' &&
+                rule.parameters?.strict_required_status_checks_policy === true &&
+                Number.isSafeInteger(rule.ruleset_id) &&
+                required.every(check => rule.parameters.required_status_checks?.some(status =>
+                    status.context === check.context && status.integration_id === check.app_id)))
+                .map(rule => rule.ruleset_id))];
+            if (!ids.length) {
+                return result(`#${number}: blocked; effective rulesets must require strict up-to-date Azure Pipelines and CodeQL checks pinned to their apps.`);
+            }
+            for (const id of ids) {
+                const {data: ruleset} = await github.request('GET /repos/{owner}/{repo}/rulesets/{ruleset_id}', {
+                    ...repo, ruleset_id: id, includes_parents: true
+                });
+                // A PAT owned by an administrator can use an always-bypass grant.
+                if (ruleset.enforcement === 'active' && Array.isArray(ruleset.bypass_actors) &&
+                    ruleset.bypass_actors.length === 0) {
+                    compliant = true;
+                    break;
+                }
+            }
+        } catch (error) {
+            if ([403, 404].includes(error.status)) {
+                return result(`#${number}: blocked; effective ruleset protection or bypass actors could not be verified.`);
+            }
+            throw error;
+        }
+        if (!compliant) {
+            return result(`#${number}: blocked; the required-check ruleset must be active with an empty bypass list, including administrators.`);
+        }
+        if (await ciState(required) !== 'green') {
+            return result(`#${number}: deferred; ruleset-required current-head checks are missing, untrusted, or no longer green.`);
+        }
+        if (!await unchanged()) return result(`#${number}: deferred; head or base changed.`);
     }
     const {data: merged} = await github.rest.pulls.merge({...args, sha, merge_method: 'merge'});
     if (!merged.merged) throw new Error(`Merge did not complete: ${merged.message}`);

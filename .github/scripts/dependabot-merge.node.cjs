@@ -27,6 +27,7 @@ function fixture() {
         checks: green(), statuses: [], comments: [], reviews: [],
         behind: 0, base: BASE, old: true, merges: [], posted: [], reads: [], messages: [],
         prReads: 0, baseReads: 0, ciReads: 0,
+        rules: [], ruleset: {enforcement: 'active', bypass_actors: []}, ruleReads: [],
         protection: {
             enforce_admins: {enabled: true},
             required_status_checks: {
@@ -36,6 +37,12 @@ function fixture() {
         }
     };
     const github = {
+        request: async (route, args) => {
+            assert.equal(route, 'GET /repos/{owner}/{repo}/rulesets/{ruleset_id}');
+            if (state.rulesets) return {data: structuredClone(state.rulesets[args.ruleset_id])};
+            assert.equal(args.ruleset_id, 123);
+            return {data: structuredClone(state.ruleset)};
+        },
         rest: {
             repos: {
                 get: async () => ({data: {full_name: 'owner/repo', default_branch: 'main', allow_merge_commit: true}}),
@@ -89,6 +96,13 @@ function fixture() {
         },
         paginate: async (method, args) => {
             state.reads.push(args);
+            if (typeof method === 'string') {
+                assert.equal(method, 'GET /repos/{owner}/{repo}/rules/branches/{branch}');
+                assert.equal(args.branch, 'main');
+                state.ruleReads.push(args);
+                if (state.rulesError) throw state.rulesError;
+                return structuredClone(state.rules);
+            }
             return structuredClone(method());
         }
     };
@@ -264,6 +278,106 @@ for (const checks of [[], green().slice(0, 1), green().map(check => ({...check, 
     });
 }
 
+function useRuleset(state, github) {
+    github.rest.repos.getBranchProtection = async () => {
+        throw Object.assign(new Error('Branch not protected'), {status: 404});
+    };
+    state.rules = [{
+        type: 'required_status_checks', ruleset_id: 123,
+        parameters: {
+            strict_required_status_checks_policy: true,
+            required_status_checks: [
+                {context: green()[1].name, integration_id: 9426},
+                {context: 'CodeQL', integration_id: 57789}
+            ]
+        }
+    }];
+    state.checks.push({name: 'CodeQL', status: 'completed', conclusion: 'success', app: {id: 57789}});
+}
+
+test('accepts effective strict ruleset protection with pinned Azure and CodeQL checks and no bypass actors', async () => {
+    const {state, github, run} = fixture();
+    useRuleset(state, github);
+    await run();
+    assert.equal(state.merges.length, 1);
+    assert.equal(state.merges[0].sha, SHA);
+    assert.equal(state.ruleReads.length, 1);
+});
+
+test('accepts a later compliant ruleset when an earlier matching one is bypassable', async () => {
+    const {state, github, run} = fixture();
+    useRuleset(state, github);
+    state.rules.push({...structuredClone(state.rules[0]), ruleset_id: 456});
+    state.rulesets = {
+        123: {enforcement: 'active', bypass_actors: [{actor_id: 5, actor_type: 'RepositoryRole', bypass_mode: 'always'}]},
+        456: {enforcement: 'active', bypass_actors: []}
+    };
+    await run();
+    assert.equal(state.merges.length, 1);
+});
+
+for (const mode of ['missing-rules', 'not-strict', 'wrong-azure-app', 'wrong-codeql-app', 'missing-codeql',
+    'missing-source', 'admin-bypass', 'app-bypass', 'pull-request-bypass', 'unknown-bypass', 'evaluate', 'disabled']) {
+    test(`rejects ${mode} ruleset protection`, async () => {
+        const {state, github, run} = fixture();
+        useRuleset(state, github);
+        const rule = state.rules[0];
+        if (mode === 'missing-rules') state.rules = [];
+        if (mode === 'not-strict') rule.parameters.strict_required_status_checks_policy = false;
+        if (mode === 'wrong-azure-app') rule.parameters.required_status_checks[0].integration_id = 1;
+        if (mode === 'wrong-codeql-app') rule.parameters.required_status_checks[1].integration_id = 1;
+        if (mode === 'missing-codeql') rule.parameters.required_status_checks.pop();
+        if (mode === 'missing-source') delete rule.ruleset_id;
+        if (mode === 'admin-bypass') state.ruleset.bypass_actors = [{actor_id: 5, actor_type: 'RepositoryRole', bypass_mode: 'always'}];
+        if (mode === 'app-bypass') state.ruleset.bypass_actors = [{actor_id: 1, actor_type: 'Integration', bypass_mode: 'always'}];
+        if (mode === 'pull-request-bypass') state.ruleset.bypass_actors = [{actor_id: 5, actor_type: 'RepositoryRole', bypass_mode: 'pull_request'}];
+        if (mode === 'unknown-bypass') delete state.ruleset.bypass_actors;
+        if (mode === 'evaluate' || mode === 'disabled') state.ruleset.enforcement = mode;
+        await run();
+        assert.equal(state.merges.length, 0);
+        assert.equal(state.posted.length, 0);
+        assert.match(state.messages.at(-1), /blocked;/);
+    });
+}
+
+for (const mode of ['missing', 'wrong-app', 'pending', 'failed', 'base-changed', 'head-changed']) {
+    test(`does not merge if ruleset CI revalidation finds ${mode}`, async () => {
+        const {state, github, run} = fixture();
+        useRuleset(state, github);
+        state.onCI = () => {
+            if (state.ciReads !== 3) return;
+            if (mode === 'missing') state.checks.pop();
+            if (mode === 'wrong-app') state.checks.at(-1).app.id = 1;
+            if (mode === 'pending') state.checks.at(-1).status = 'in_progress';
+            if (mode === 'failed') state.checks.at(-1).conclusion = 'failure';
+            if (mode === 'base-changed') state.base = 'e'.repeat(40);
+            if (mode === 'head-changed') state.pr.head.sha = 'e'.repeat(40);
+        };
+        await run();
+        assert.equal(state.merges.length, 0);
+        assert.match(state.messages.at(-1), /deferred;/);
+    });
+}
+
+for (const stage of ['rules', 'source']) {
+    for (const status of [403, 404, 500]) {
+        test(`fails closed when ${stage} lookup returns ${status}`, async () => {
+            const {state, github, run} = fixture();
+            useRuleset(state, github);
+            const error = Object.assign(new Error('API error'), {status});
+            if (stage === 'rules') state.rulesError = error;
+            else github.request = async () => { throw error; };
+            if (status === 500) await assert.rejects(run, /API error/);
+            else {
+                await run();
+                assert.match(state.messages.at(-1), /could not be verified/);
+            }
+            assert.equal(state.merges.length, 0);
+            assert.equal(state.posted.length, 0);
+        });
+    }
+}
+
 for (const mode of ['not-strict', 'admin-bypass', 'wrong-app', 'missing-check', 'missing-policy', 'unreadable-policy']) {
     test(`refuses merging with ${mode} protection`, async () => {
         const {state, github, run} = fixture();
@@ -282,6 +396,7 @@ for (const mode of ['not-strict', 'admin-bypass', 'wrong-app', 'missing-check', 
             await assert.rejects(run, /requires strict|Forbidden/);
         }
         assert.equal(state.merges.length, 0);
+        assert.equal(state.ruleReads.length, 0);
     });
 }
 
