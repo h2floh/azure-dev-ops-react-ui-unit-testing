@@ -42,7 +42,6 @@ export class RestClientBase {
      * @param requestParams request options
      * @returns Promise for the response
      */
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     protected beginRequest<T>(requestParams: RestClientRequestParams): Promise<T> {
         const result: any = [];
         return new Promise((resolve) => resolve(result as T));

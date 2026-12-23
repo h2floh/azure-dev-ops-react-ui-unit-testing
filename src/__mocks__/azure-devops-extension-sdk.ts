@@ -39,7 +39,6 @@ export function init(): Promise<void> {
 /**
  * Mocking SDK.notifyLoadSucceeded does nothing
  */
-// eslint-disable-next-line @typescript-eslint/no-empty-function
 export function notifyLoadSucceeded() {}
 
 /**
@@ -119,7 +118,6 @@ export const mockSetError = jest.fn(); // .setError()
 /**
  * Mocking IdentityService.SearchIdentitiesAsync()
  */
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function mockSearchIdentitiesAsync(query: string, _identityTypes?: string[], _operationScopes?: string[], _queryTypeHint?: string, _options?: any, _filterIdentity?: any) {
 
     let result: any = [];
@@ -156,7 +154,6 @@ export function mockSearchIdentitiesAsync(query: string, _identityTypes?: string
 export function getService(contributionId: string) {
 
     switch(contributionId) {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison
         case IdentityServiceIds.IdentityService:
             return new Promise((resolve) => resolve({
                     // only need to return mocks for the
@@ -164,7 +161,6 @@ export function getService(contributionId: string) {
                     searchIdentitiesAsync: mockSearchIdentitiesAsync
                     }
                 ));
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison
         case WorkItemTrackingServiceIds.WorkItemFormService:
             return {
                 // only need to return mocks for the

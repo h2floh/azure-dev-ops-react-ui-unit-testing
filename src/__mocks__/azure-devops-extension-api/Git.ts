@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unused-vars */
 /** Special Mocking needed:
  *
  * azure-devops-extension-api/Git Package combines multiple files and exports
@@ -20,7 +19,6 @@ export const mockGetItems = jest.fn().mockReturnValue([]);
  */
 export class GitRestClient {
     // tslint:disable-next-line: no-empty
-    // eslint-disable-next-line @typescript-eslint/no-empty-function
     constructor(options: IVssRestClientOptions) {
     }
 
