@@ -65,6 +65,20 @@ Some non-security deprecation warnings remain upstream: ESLint 9 is retained bec
 `eslint-plugin-import` does not yet declare ESLint 10 support, and Jest's jsdom environment
 still depends on `whatwg-encoding`.
 
+### TypeScript 7 migration status
+
+The project remains on TypeScript 5.7.3 until the full toolchain supports TypeScript 7.
+`ts-loader` 9.5.2 uses a legacy compiler API, `@typescript-eslint` 8.32.1 declares a
+TypeScript peer range below 5.9, and `ts-jest` 29.4.15 declares a peer range below 7.
+`ts-loader` 10 supports the TypeScript 7.1 API, but upgrading it alone would not resolve
+the lint and test incompatibilities. Do not work around these peer ranges with a split
+compiler setup: application code must be built, linted, and tested against the same
+selected TypeScript toolchain.
+
+Reconsider the TypeScript 7 upgrade once supported lint and test integrations are available.
+The GitHub CI workflow runs the build, lint, tests, and extension packaging together; all
+must pass before changing the compiler baseline.
+
 ## Explaining the advanced example
 
 The Azure DevOps Extension package contains two Work Item Form Control components.
