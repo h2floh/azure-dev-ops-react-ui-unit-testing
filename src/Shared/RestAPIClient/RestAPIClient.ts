@@ -44,7 +44,7 @@ class RestAPIClient extends RestClientBase {
         // GET api/versioneditem/{workItemId}
         const request = new RestAPIClientRequestParams(this.apiVersion);
         request.method = "GET";
-        const endpointUrl = `${this.baseEndpointUrl}/api/versioneditem/${workItemId}\?api-version=${this.apiVersion}`;
+        const endpointUrl = `${this.baseEndpointUrl}/api/versioneditem/${workItemId}?api-version=${this.apiVersion}`;
         this.logger.logTrace(`Calling GET on ${endpointUrl}`, SeverityLevel.Information);
 
         const callDuration = timer();
@@ -84,7 +84,7 @@ class RestAPIClient extends RestClientBase {
         const request = new RestAPIClientRequestParams(this.apiVersion);
         request.method = "POST";
         request.body = linkToDelete.path;
-        const endpointUrl = `${this.baseEndpointUrl}/api/versioneditem/${linkToDelete.workItemId}/delete\?api-version=${this.apiVersion}`;
+        const endpointUrl = `${this.baseEndpointUrl}/api/versioneditem/${linkToDelete.workItemId}/delete?api-version=${this.apiVersion}`;
         this.logger.logTrace(`Calling POST on ${endpointUrl}`, SeverityLevel.Information);
 
         const callDuration = timer();
@@ -123,7 +123,7 @@ class RestAPIClient extends RestClientBase {
         const request = new RestAPIClientRequestParams(this.apiVersion);
         request.method = "POST";
         request.body = linkToUpdate;
-        const endpointUrl = `${this.baseEndpointUrl}/api/versioneditem/${linkToUpdate.workItemId}\?api-version=${this.apiVersion}`;
+        const endpointUrl = `${this.baseEndpointUrl}/api/versioneditem/${linkToUpdate.workItemId}?api-version=${this.apiVersion}`;
         this.logger.logTrace(`Calling POST on ${endpointUrl}`, SeverityLevel.Information);
 
         const callDuration = timer();

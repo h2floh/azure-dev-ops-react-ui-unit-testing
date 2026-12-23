@@ -54,22 +54,26 @@ Application Insights React plugin declares React 19 support while this example u
 
 Jest 30 and its jsdom environment remove the deprecated `abab` and `domexception` packages.
 The updated `tfx-cli` uses UUID 13 instead of UUID 3. The unused TSLint compatibility plugin
-has been removed, and ESLint uses `eslint.config.js`.
+has been removed.
 
 The `glob` and `minimatch` overrides select security-patched releases where upstream tools
 still request vulnerable major versions. Keep these overrides until those tools update their
 dependency ranges; recheck linting, tests, coverage, builds, and VSIX packaging when changing them.
 Run `npm audit` to check both application and development dependencies.
 
-Some non-security deprecation warnings remain upstream: ESLint 9 is retained because
-`eslint-plugin-import` does not yet declare ESLint 10 support, and Jest's jsdom environment
+Some non-security deprecation warnings remain upstream: Jest's jsdom environment
 still depends on `whatwg-encoding`.
 
 ### TypeScript 7
 
-The webpack build uses the native TypeScript 7 compiler (`@typescript/native`, via `ts-loader` 10).
-`ts-jest` and `@typescript-eslint` still need the JavaScript compiler API, so `typescript` is aliased
-to `@typescript/typescript6` for them until they support TypeScript 7.
+The project uses the native TypeScript 7 compiler everywhere:
+
+- Build: `ts-loader` 10 compiles through webpack.
+- Lint: `npm run lint` type-checks with `tsc --noEmit` (including tests) and runs type-aware
+  [oxlint](https://oxc.rs) (`.oxlintrc.json`) on top of `oxlint-tsgolint`. ESLint and `typescript-eslint`
+  were dropped because they require the JavaScript compiler API that TypeScript 7 no longer exposes.
+- Tests: Jest transforms with `babel-jest` (`babel.config.js`) instead of `ts-jest`; type errors are caught by the lint step.
+  Babel does not inline `const enum`s, so mocks must export their runtime values.
 
 ## Explaining the advanced example
 

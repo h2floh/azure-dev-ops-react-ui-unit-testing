@@ -22,7 +22,7 @@
     "compile:dev": "npm run clean && webpack --mode development",
     "build": "npm run compile",
     "build:dev": "npm run compile:dev",
-    "lint": "eslint --ext .ts 'src/**/*.ts*'",
+    "lint": "tsc --noEmit -p tsconfig.test.json && oxlint --type-aware src",
     "package-extension": "tfx extension create --manifest-globs azure-devops-extension.json src/**/*.json --output-path output/extension.vsix",
     "publish-extension": "tfx extension publish --manifest-globs azure-devops-extension.json src/**/*.json",
     "linttest": "npm run lint && npm run test",
@@ -41,27 +41,21 @@
     "@babel/preset-env": "7.27.2",
     "@babel/preset-react": "7.27.1",
     "@babel/preset-typescript": "7.27.0",
-    "@eslint/eslintrc": "3.3.5",
-    "@eslint/js": "9.39.5",
     "@testing-library/jest-dom": "6.6.3",
     "@testing-library/react": "12.1.5",
     "@types/jest": "30.0.0",
     "@types/react": "17.0.76",
     "@types/react-dom": "17.0.25",
-    "@typescript-eslint/eslint-plugin": "8.32.1",
-    "@typescript-eslint/parser": "8.32.1",
-    "@typescript/native": "npm:typescript@7.1.2",
     "babel-jest": "30.5.2",
     "base64-inline-loader": "2.0.1",
     "copy-webpack-plugin": "14.0.0",
     "css-loader": "7.1.2",
-    "eslint": "9.39.5",
-    "eslint-plugin-import": "2.31.0",
-    "eslint-plugin-react": "7.37.5",
     "history": "5.3.0",
     "jest": "30.5.2",
     "jest-environment-jsdom": "30.5.2",
     "jest-junit-reporter": "1.1.0",
+    "oxlint": "1.99.0",
+    "oxlint-tsgolint": "7.1.2000",
     "rimraf": "6.1.5",
     "sass": "1.109.0",
     "sass-loader": "16.0.4",
@@ -69,11 +63,10 @@
     "style-loader": "4.0.0",
     "tfx-cli": "0.24.2",
     "trim-newlines": "5.0.0",
-    "ts-jest": "29.4.15",
-    "ts-loader": "^10.0.0",
+    "ts-loader": "10.0.0",
     "ts-mockito": "2.6.1",
     "tslib": "2.9.1",
-    "typescript": "npm:@typescript/typescript6@6.0.2",
+    "typescript": "7.1.2",
     "underscore": "1.13.8",
     "validator": "13.15.35",
     "webpack": "5.113.0",
@@ -85,16 +78,7 @@
   },
   "jest": {
     "transform": {
-      "^.+\\.(ts|tsx)$": [
-        "ts-jest",
-        {
-          "tsconfig": "tsconfig.test.json"
-        }
-      ],
-      "^.+\\.(js|jsx)?$": [
-        "babel-jest",
-        {}
-      ]
+      "^.+\\.(ts|tsx|js|jsx)$": "babel-jest"
     },
     "transformIgnorePatterns": [
       "node_modules/(?!(react-native|azure-devops-ui|azure-devops-extension-sdk)/)"
@@ -103,7 +87,6 @@
       "\\.(jpg|jpeg|png|gif|eot|otf|webp|svg|ttf|woff|woff2|mp4|webm|wav|mp3|m4a|aac|oga)$": "<rootDir>/src/__mocks__/fileMock.js",
       "\\.(css|less|scss)$": "<rootDir>/src/__mocks__/styleMock.js"
     },
-    "preset": "ts-jest",
     "testResultsProcessor": "./node_modules/jest-junit-reporter",
     "collectCoverage": true,
     "coverageReporters": [

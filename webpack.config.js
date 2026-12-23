@@ -32,8 +32,7 @@ module.exports = {
         rules: [
             {
                 test: /\.tsx?$/,
-                loader: "ts-loader",
-                options: { compiler: "@typescript/native" }
+                loader: "ts-loader"
             },
             {
                 test: /\.scss$/,

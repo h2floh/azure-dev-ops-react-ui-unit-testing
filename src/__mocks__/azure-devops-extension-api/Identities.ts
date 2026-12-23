@@ -19,3 +19,8 @@ export class PeoplePickerProvider {
 
     }
 }
+
+/** Const enums are not inlined by Babel, so the value must exist at runtime */
+export const IdentityServiceIds = {
+    IdentityService: "ms.vss-features.identity-service"
+}
