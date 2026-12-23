@@ -1,8 +1,8 @@
 {
   "compilerOptions": {
       "experimentalDecorators": true,
-      "module": "amd",
-      "moduleResolution": "node",
+      "module": "esnext",
+      "moduleResolution": "bundler",
       "noImplicitAny": true,
       "noImplicitThis": true,
       "strict": true,
