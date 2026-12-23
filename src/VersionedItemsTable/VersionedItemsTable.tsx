@@ -1,6 +1,3 @@
-/* eslint-disable @typescript-eslint/no-misused-promises */
-/* eslint-disable @typescript-eslint/no-unsafe-member-access */
-/* eslint-disable @typescript-eslint/no-empty-function */
 import { withAITracking } from "@microsoft/applicationinsights-react-js";
 import { SeverityLevel } from "@microsoft/applicationinsights-web";
 import { getClient } from "azure-devops-extension-api/Common";
@@ -688,7 +685,6 @@ export class VersionedItemsTable extends React.Component<object> {
      * @returns {string} Az DO Web UI Link to Azure Git Repo File
      */
     private getGitWebUIUrl(path: string): string {
-        // eslint-disable-next-line max-len
         return `https://dev.azure.com/${SDK.getHost().name}/${(SDK.getConfiguration().witInputs.ProjectName as string)}/_git/${(SDK.getConfiguration().witInputs.RepositoryId as string)}?path=${encodeURIComponent(path)}&version=GB${(SDK.getConfiguration().witInputs.BranchName as string)}`;
     }
 

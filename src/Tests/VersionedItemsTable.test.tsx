@@ -1,8 +1,6 @@
 /**
  * @jest-environment jsdom
  */
-/* eslint-disable @typescript-eslint/no-empty-function */
-/* eslint-disable import/order */ // Otherwise Mocks are not working
 /**
  * Mocking RestClientBase class used in RestAPIClient
  * Needs to be mocked before VersionedItemsTable import
@@ -369,7 +367,6 @@ describe('VersionedItemsTable', () => {
         await waitFor(() => screen.getAllByText('Link'));
 
         // Assert that the exception was logged
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
         expect(mockTrackException.mock.calls[0][0]).toEqual({"exception": getItemsError});
     });
 
