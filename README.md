@@ -106,10 +106,11 @@ which showcases the authentication setting to consume the AppToken
 The [Dependabot agentic workflow](.github/workflows/dependabot-merge.md) reviews
 updates and processes **one PR per run**, with workflow-wide concurrency to
 prevent overlapping merges. It starts after successful completion of
-"Auto Increase Extension Version Number" and on pushes to `main`, and retries
-every 15 minutes while Dependabot PRs are open (including newly created PRs).
-It can also be started manually in Actions. Later runs reassess the queue;
-they do not spend runner time polling CI.
+"Auto Increase Extension Version Number" and on pushes to `main`. Dependabot
+creates update PRs on Mondays at 04:00 UTC; the workflow retries every 15 minutes
+from 04:07 through 09:52 UTC while Dependabot PRs are open. It can also be started
+manually in Actions. Later runs reassess the queue; they do not spend runner time
+polling CI.
 
 The agent has read-only GitHub access and no shell or PR checkout. A separate,
 deterministic safe-output job checks eligibility again, including the inspected

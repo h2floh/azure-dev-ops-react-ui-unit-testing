@@ -10,7 +10,7 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: "7,22,37,52 * * * *"
+    - cron: "7,22,37,52 4-9 * * 1"
   workflow_dispatch:
   bots: ["dependabot[bot]", "github-actions[bot]"]
   skip-if-no-match: "is:pr is:open author:app/dependabot"
@@ -161,7 +161,7 @@ reported `pending`. Conversely, old-head successes must never authorize a merge
 after a rebase or the version-bump workflow pushes a new commit.
 
 Do not wait or poll for CI inside this run. Later CI completions, pushes to `main`,
-and the scheduled retry will reassess fresh state. Do not select another PR
+and the Monday scheduled retry will reassess fresh state. Do not select another PR
 after submitting a safe output; its execution happens after your turn ends.
 Summarize the selected PR, inspected head, evidence, and requested action,
 without claiming it succeeded. Use `noop` if no PR is currently actionable,
